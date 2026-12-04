@@ -1,0 +1,8 @@
+services:
+  backend:
+    ports: !override
+      - "8081:8080"
+  frontend:
+    build:
+      args:
+        VITE_API_BASE_URL: http://localhost:8081/wms/skillmatrix

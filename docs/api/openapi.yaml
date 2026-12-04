@@ -1,0 +1,2749 @@
+openapi: 3.0.3
+info:
+  title: Skill Matrix API
+  description: |
+    REST API for the Skill Matrix & Competency Management System.
+
+    **Base URL:** `http://localhost:8080`
+    **Auth:** Bearer JWT — obtain via `POST /api/auth/login`, attach as `Authorization: Bearer <token>`
+    **MVP demo users:** admin / employee / manager / hr (all password: `password`)
+
+    **Spec refs:** `docs/spec/slices/`
+  version: 1.0.0
+  contact:
+    name: DevExpPlatform
+    url: https://github.com/DevExpPlatform/project-am-ns-skill-matrix
+
+servers:
+  - url: http://localhost:8080/wms/skillmatrix
+    description: Local development
+
+tags:
+  - name: Auth
+    description: Login, current user, logout
+  - name: Employees
+    description: Employee CRUD and scoped access
+  - name: Me
+    description: Current user self-service (profile, skills, certifications)
+  - name: Skills
+    description: Skill catalog (all roles read, ADMIN write)
+  - name: Skill Categories
+    description: Skill category management (ADMIN only write)
+  - name: Employee Skills
+    description: Employee skill records — admin/manager access by employee ID
+  - name: Validation Requests
+    description: Skill validation workflow (manager approve/reject/clarify)
+  - name: Certifications
+    description: Certification catalog and employee certifications
+  - name: Dashboard
+    description: Role-scoped metrics and chart data
+  - name: Import
+    description: Two-phase Excel import (ADMIN only)
+  - name: Export
+    description: Excel export (role-scoped)
+  - name: Audit Log
+    description: Audit trail — role-scoped access
+  - name: Workforce
+    description: Module 02 — allocations, bench, governance, import (see m2-api-scope.md)
+  - name: Staffing
+    description: Module 03 — demand management and staffing tracking (ADMIN and PMO only)
+
+security:
+  - bearerAuth: []
+
+# ─────────────────────────────────────────────────────────────────────────────
+paths:
+
+  # ── Auth ──────────────────────────────────────────────────────────────────
+
+  /api/auth/login:
+    post:
+      tags: [Auth]
+      summary: Login and obtain JWT
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example:
+              username: admin
+              password: password
+      responses:
+        '200':
+          description: Successful login
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/auth/me:
+    get:
+      tags: [Auth]
+      summary: Get current authenticated user
+      responses:
+        '200':
+          description: Current user info
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserInfo'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Logout (invalidate session / audit LOGIN event)
+      responses:
+        '204':
+          description: Logged out successfully
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # ── Employees ─────────────────────────────────────────────────────────────
+
+  /api/employees:
+    get:
+      tags: [Employees]
+      summary: List employees (role-scoped)
+      description: |
+        - ADMIN/HR: all employees
+        - LINE_MANAGER: direct reports only
+        - EMPLOYEE: not permitted (use `/api/me/employee-profile`)
+      parameters:
+        - name: search
+          in: query
+          schema:
+            type: string
+          description: Name or email search
+        - name: managerId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: organizationUnit
+          in: query
+          schema:
+            type: string
+        - name: location
+          in: query
+          schema:
+            type: string
+        - name: employmentStatus
+          in: query
+          schema:
+            $ref: '#/components/schemas/EmploymentStatus'
+        - name: skillId
+          in: query
+          schema:
+            type: string
+            format: uuid
+          description: Filter employees who have this skill
+        - name: skillLevelMin
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 5
+          description: Minimum knowledge level for the skill filter
+        - name: validationStatus
+          in: query
+          schema:
+            $ref: '#/components/schemas/ValidationStatus'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/SizeParam'
+      responses:
+        '200':
+          description: Paginated employee list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PagedEmployees'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+    post:
+      tags: [Employees]
+      summary: Create a new employee (ADMIN only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmployeeRequest'
+      responses:
+        '201':
+          description: Employee created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmployeeResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/employees/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    get:
+      tags: [Employees]
+      summary: Get employee by ID
+      responses:
+        '200':
+          description: Employee detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmployeeResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [Employees]
+      summary: Update employee (ADMIN only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmployeeRequest'
+      responses:
+        '200':
+          description: Updated employee
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmployeeResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/employees/{id}/skills:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    get:
+      tags: [Employees]
+      summary: Get skills for a specific employee
+      description: ADMIN/HR/LINE_MANAGER (direct reports only)
+      responses:
+        '200':
+          description: List of employee skills
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EmployeeSkillResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    post:
+      tags: [Employees]
+      summary: Add a skill to an employee (ADMIN/Manager)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmployeeSkillRequest'
+      responses:
+        '201':
+          description: Skill added
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmployeeSkillResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  # ── Me (Self-service) ─────────────────────────────────────────────────────
+
+  /api/me/employee-profile:
+    get:
+      tags: [Me]
+      summary: Get own employee profile
+      responses:
+        '200':
+          description: Current user's employee record
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmployeeResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/me/skills:
+    get:
+      tags: [Me]
+      summary: Get own skill profile
+      responses:
+        '200':
+          description: List of own employee skills
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EmployeeSkillResponse'
+
+    post:
+      tags: [Me]
+      summary: Add a skill to own profile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmployeeSkillRequest'
+      responses:
+        '201':
+          description: Skill added
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmployeeSkillResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/me/skills/{employeeSkillId}:
+    parameters:
+      - name: employeeSkillId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    put:
+      tags: [Me]
+      summary: Update own skill (DRAFT status only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmployeeSkillRequest'
+      responses:
+        '200':
+          description: Updated skill
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmployeeSkillResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Me]
+      summary: Delete own skill (DRAFT status only)
+      responses:
+        '204':
+          description: Deleted
+        '403':
+          description: Skill is not in DRAFT status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/me/skills/submit-validation:
+    post:
+      tags: [Me]
+      summary: Submit skills for manager validation
+      description: Creates a ValidationRequest and sets selected skills to SUBMITTED
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [employeeSkillIds]
+              properties:
+                employeeSkillIds:
+                  type: array
+                  items:
+                    type: string
+                    format: uuid
+                  minItems: 1
+            example:
+              employeeSkillIds:
+                - 3fa85f64-5717-4562-b3fc-2c963f66afa6
+                - 6ba7b810-9dad-11d1-80b4-00c04fd430c8
+      responses:
+        '201':
+          description: Validation request created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationRequestResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /api/me/certifications:
+    get:
+      tags: [Me]
+      summary: Get own certifications
+      responses:
+        '200':
+          description: Own certification list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EmployeeCertificationResponse'
+
+    post:
+      tags: [Me]
+      summary: Add a certification to own profile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmployeeCertificationRequest'
+      responses:
+        '201':
+          description: Certification added
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmployeeCertificationResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /api/me/certifications/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    put:
+      tags: [Me]
+      summary: Update own certification (DRAFT only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmployeeCertificationRequest'
+      responses:
+        '200':
+          description: Updated certification
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmployeeCertificationResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    delete:
+      tags: [Me]
+      summary: Delete own certification (DRAFT only)
+      responses:
+        '204':
+          description: Deleted
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/me/certifications/{id}/submit:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    post:
+      tags: [Me]
+      summary: Submit own certification for validation (DRAFT → SUBMITTED)
+      responses:
+        '200':
+          description: Certification submitted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmployeeCertificationResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/employees/{employeeId}/certifications:
+    parameters:
+      - name: employeeId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      tags: [Certifications]
+      summary: Get certifications for a specific employee (ADMIN/HR/Manager)
+      responses:
+        '200':
+          description: Employee certifications
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EmployeeCertificationResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [Certifications]
+      summary: Add a certification directly for an employee as VALIDATED (ADMIN/Manager)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmployeeCertificationRequest'
+      responses:
+        '201':
+          description: Certification added as VALIDATED
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmployeeCertificationResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/certifications/requests/{id}/approve:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    post:
+      tags: [Certifications]
+      summary: Approve a submitted employee certification (ADMIN/Manager)
+      description: Moves status from SUBMITTED → VALIDATED. Sets approved_by and approved_at.
+      responses:
+        '200':
+          description: Certification approved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmployeeCertificationResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/certifications/requests/{id}/reject:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    post:
+      tags: [Certifications]
+      summary: Reject a submitted employee certification (ADMIN/Manager)
+      description: Moves status from SUBMITTED → REJECTED.
+      responses:
+        '200':
+          description: Certification rejected
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmployeeCertificationResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/employee-skills/{employeeSkillId}:
+    parameters:
+      - name: employeeSkillId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    put:
+      tags: [Employee Skills]
+      summary: Update employee skill (ADMIN/Manager)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EmployeeSkillRequest'
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmployeeSkillResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    delete:
+      tags: [Employee Skills]
+      summary: Delete employee skill (ADMIN/Manager)
+      responses:
+        '204':
+          description: Deleted
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  # ── Skill Categories ──────────────────────────────────────────────────────
+
+  /api/skill-categories:
+    get:
+      tags: [Skill Categories]
+      summary: List all active skill categories
+      responses:
+        '200':
+          description: Skill category list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SkillCategoryResponse'
+
+    post:
+      tags: [Skill Categories]
+      summary: Create skill category (ADMIN only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SkillCategoryRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SkillCategoryResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/skill-categories/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    put:
+      tags: [Skill Categories]
+      summary: Update skill category (ADMIN only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SkillCategoryRequest'
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SkillCategoryResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Skill Categories]
+      summary: Deactivate skill category (ADMIN only — soft delete)
+      description: Sets `active = false`. Blocked if any active skills exist in the category.
+      responses:
+        '204':
+          description: Deactivated
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Category has active skills — cannot deactivate
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiError'
+
+  # ── Skills ────────────────────────────────────────────────────────────────
+
+  /api/skills:
+    get:
+      tags: [Skills]
+      summary: List skills (all roles)
+      parameters:
+        - name: search
+          in: query
+          schema:
+            type: string
+        - name: categoryId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/SkillStatus'
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/SizeParam'
+      responses:
+        '200':
+          description: Paginated skill list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PagedSkills'
+
+    post:
+      tags: [Skills]
+      summary: Create skill (ADMIN only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SkillRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SkillResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/skills/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    get:
+      tags: [Skills]
+      summary: Get skill by ID
+      responses:
+        '200':
+          description: Skill detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SkillResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [Skills]
+      summary: Update skill (ADMIN only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SkillRequest'
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SkillResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Skills]
+      summary: Soft-delete skill (ADMIN only)
+      description: |
+        Sets status to `INACTIVE` if not in use, or `DEPRECATED` if referenced by any employee skill.
+        Physical delete is NOT performed.
+      responses:
+        '200':
+          description: Skill deactivated (returns updated skill with new status)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SkillResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ── Validation Requests ───────────────────────────────────────────────────
+
+  /api/validation-requests:
+    get:
+      tags: [Validation Requests]
+      summary: List validation requests (LINE_MANAGER/ADMIN)
+      description: LINE_MANAGER sees only direct reports' requests.
+      parameters:
+        - name: employeeId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: managerId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/ValidationRequestStatus'
+        - name: dateFrom
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: dateTo
+          in: query
+          schema:
+            type: string
+            format: date
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/SizeParam'
+      responses:
+        '200':
+          description: Paginated list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PagedValidationRequests'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/validation-requests/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    get:
+      tags: [Validation Requests]
+      summary: Get validation request detail
+      responses:
+        '200':
+          description: Validation request with items
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationRequestDetailResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/validation-requests/{id}/items/{itemId}/approve:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+      - name: itemId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [Validation Requests]
+      summary: Approve a validation request item (LINE_MANAGER/ADMIN)
+      description: |
+        `managerValidatedLevel` is **required**.
+        Manager can only approve items belonging to their direct reports.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApproveItemRequest'
+      responses:
+        '200':
+          description: Item approved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationRequestItemResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/validation-requests/{id}/items/{itemId}/reject:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+      - name: itemId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [Validation Requests]
+      summary: Reject a validation request item (LINE_MANAGER/ADMIN)
+      description: '`managerComment` is **required**.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CommentOnlyRequest'
+      responses:
+        '200':
+          description: Item rejected
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationRequestItemResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/validation-requests/{id}/items/{itemId}/needs-clarification:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+      - name: itemId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [Validation Requests]
+      summary: Request clarification on a validation item (LINE_MANAGER/ADMIN)
+      description: '`managerComment` is **required**.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CommentOnlyRequest'
+      responses:
+        '200':
+          description: Clarification requested
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationRequestItemResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  # ── Certifications ────────────────────────────────────────────────────────
+
+  /api/certifications:
+    get:
+      tags: [Certifications]
+      summary: List certification catalog (all roles)
+      responses:
+        '200':
+          description: Certification list
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CertificationResponse'
+
+    post:
+      tags: [Certifications]
+      summary: Create certification in catalog (ADMIN only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CertificationRequest'
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CertificationResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/certifications/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    get:
+      tags: [Certifications]
+      summary: Get certification by ID
+      responses:
+        '200':
+          description: Certification detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CertificationResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [Certifications]
+      summary: Update certification (ADMIN only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CertificationRequest'
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CertificationResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    delete:
+      tags: [Certifications]
+      summary: Deactivate certification in catalog (ADMIN only — soft delete)
+      responses:
+        '204':
+          description: Deactivated
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  # ── Dashboard ─────────────────────────────────────────────────────────────
+
+  /api/dashboard/summary:
+    get:
+      tags: [Dashboard]
+      summary: Get key metrics summary (role-scoped)
+      responses:
+        '200':
+          description: Dashboard summary metrics
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DashboardSummary'
+              example:
+                totalEmployees: 42
+                totalActiveEmployees: 40
+                totalSkills: 24
+                totalActiveSkills: 22
+                totalEmployeeSkills: 320
+                validatedSkills: 180
+                submittedSkills: 45
+                rejectedSkills: 10
+                needsClarificationSkills: 5
+
+  /api/dashboard/skills-by-category:
+    get:
+      tags: [Dashboard]
+      summary: Employee skills grouped by category (role-scoped)
+      responses:
+        '200':
+          description: Skills by category
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/CategoryCount'
+              example:
+                - category: Technical
+                  count: 210
+                - category: Soft Skills
+                  count: 88
+
+  /api/dashboard/validation-status:
+    get:
+      tags: [Dashboard]
+      summary: Validation status distribution (role-scoped)
+      responses:
+        '200':
+          description: Status distribution
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/StatusCount'
+
+  /api/dashboard/top-skills:
+    get:
+      tags: [Dashboard]
+      summary: Top 10 most common skills (role-scoped)
+      responses:
+        '200':
+          description: Top skills
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SkillCount'
+              example:
+                - skillName: Java
+                  count: 35
+                - skillName: Spring Boot
+                  count: 30
+
+  /api/dashboard/team-coverage:
+    get:
+      tags: [Dashboard]
+      summary: Validated skill count by org unit (role-scoped)
+      responses:
+        '200':
+          description: Team coverage by org unit
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/OrgUnitCount'
+
+  # ── Import ────────────────────────────────────────────────────────────────
+
+  /api/import/skill-matrix/validate:
+    post:
+      tags: [Import]
+      summary: Phase 1 — Validate Excel file (ADMIN only)
+      description: |
+        Parse the uploaded `.xlsx` file and validate all rows.
+        No data is persisted. Returns an `importJobId` and per-row error/warning list.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: Excel file (.xlsx only)
+      responses:
+        '200':
+          description: Validation complete (check errors array for issues)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportJobResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/import/skill-matrix/confirm/{importJobId}:
+    parameters:
+      - name: importJobId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    post:
+      tags: [Import]
+      summary: Phase 2 — Confirm and persist import (ADMIN only)
+      description: |
+        Persists all valid rows from the previously validated job in a single transaction.
+        Rows with critical errors are skipped.
+      responses:
+        '200':
+          description: Import confirmed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportJobResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/import/jobs:
+    get:
+      tags: [Import]
+      summary: List import job history (ADMIN only)
+      parameters:
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/SizeParam'
+      responses:
+        '200':
+          description: Paginated import job history
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PagedImportJobs'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/import/jobs/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    get:
+      tags: [Import]
+      summary: Get import job detail with full validation result (ADMIN only)
+      responses:
+        '200':
+          description: Import job detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportJobResponse'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  # ── Export ────────────────────────────────────────────────────────────────
+
+  /api/export/skill-matrix.xlsx:
+    get:
+      tags: [Export]
+      summary: Export full skill matrix as Excel (role-scoped)
+      description: |
+        Columns: Employee ID, First/Last Name, Email, Manager Email, Org Unit,
+        Job Title, Job Profile, Location, Skill Category, Skill Name,
+        Self Assessment Level, Manager Validated Level, Years of Experience,
+        Last Used Date, Validation Status, Employee Comment, Manager Comment,
+        Last Updated Date, Last Validated Date.
+
+        Scope: ADMIN/HR=all, LINE_MANAGER=direct reports, EMPLOYEE=own data.
+      responses:
+        '200':
+          description: Excel file stream
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+                example: attachment; filename=skill-matrix.xlsx
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema:
+                type: string
+                format: binary
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/export/employees.xlsx:
+    get:
+      tags: [Export]
+      summary: Export employee list as Excel (ADMIN/HR)
+      responses:
+        '200':
+          description: Excel file stream
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema:
+                type: string
+                format: binary
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/export/validation-status.xlsx:
+    get:
+      tags: [Export]
+      summary: Export validation status report as Excel (role-scoped)
+      responses:
+        '200':
+          description: Excel file stream
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema:
+                type: string
+                format: binary
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  # ── Audit Log ─────────────────────────────────────────────────────────────
+
+  /api/audit-logs:
+    get:
+      tags: [Audit Log]
+      summary: List audit log entries (role-scoped)
+      description: |
+        - ADMIN: all entries
+        - HR: all entries (read-only)
+        - LINE_MANAGER: team entries only
+        - EMPLOYEE: own entries only
+      parameters:
+        - name: entityName
+          in: query
+          schema:
+            type: string
+          description: e.g. "EmployeeSkill", "ValidationRequest"
+        - name: entityId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: action
+          in: query
+          schema:
+            $ref: '#/components/schemas/AuditAction'
+        - name: changedByEmail
+          in: query
+          schema:
+            type: string
+        - name: dateFrom
+          in: query
+          schema:
+            type: string
+            format: date
+        - name: dateTo
+          in: query
+          schema:
+            type: string
+            format: date
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/SizeParam'
+      responses:
+        '200':
+          description: Paginated audit log entries
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PagedAuditLogs'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/audit-logs/entity/{entityName}/{entityId}:
+    parameters:
+      - name: entityName
+        in: path
+        required: true
+        schema:
+          type: string
+        example: EmployeeSkill
+      - name: entityId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+    get:
+      tags: [Audit Log]
+      summary: Get audit history for a specific entity record
+      responses:
+        '200':
+          description: Audit entries for the entity
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AuditLogEntry'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  # ── Module 02 Workforce (summary) ─────────────────────────────────────────
+  # Full RBAC matrix: docs/tasks/module-02/m2-api-scope.md
+
+  /api/allocations:
+    get:
+      tags: [Workforce]
+      summary: List allocations (scoped by role)
+      parameters:
+        - name: employeeId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: projectId
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Allocation list
+    post:
+      tags: [Workforce]
+      summary: Create allocation (PMO, Admin, LM direct reports)
+      responses:
+        '201': { description: Created }
+        '400': { description: Validation or conflict }
+        '403': { description: Forbidden }
+
+  /api/workforce/bench:
+    get:
+      tags: [Workforce]
+      summary: Bench dashboard entries
+      parameters:
+        - name: horizon
+          in: query
+          schema: { type: integer, enum: [0, 15, 30] }
+      responses:
+        '200': { description: Bench list }
+
+  /api/workforce/availability:
+    get:
+      tags: [Workforce]
+      summary: Availability search
+      responses:
+        '200': { description: Availability list }
+
+  /api/workflows:
+    get:
+      tags: [Workforce]
+      summary: Governance workflow inbox
+      responses:
+        '200': { description: Workflow list }
+    post:
+      tags: [Workforce]
+      summary: Submit workflow (Line Manager)
+      responses:
+        '201': { description: Created }
+
+  /api/notifications:
+    get:
+      tags: [Workforce]
+      summary: Current user notifications
+      responses:
+        '200': { description: Notification list }
+
+  /api/import/workforce/mapping:
+    post:
+      tags: [Workforce]
+      summary: Workforce Excel import — column mapping step
+      responses:
+        '200': { description: Mapping result }
+
+  /api/integration/workday/sync:
+    post:
+      tags: [Workforce]
+      summary: Workday CSV sync (dry-run or commit)
+      responses:
+        '200': { description: Sync result }
+
+  # ── Module 03 Staffing (ADMIN and PMO only; every other role gets 403) ─────
+  # Decisions: docs/tasks/module-03/PLANNER.md section 15. Pages use the same Page JSON as the other list endpoints
+  # (`content` + `page` metadata). Page size is capped at 100.
+
+  /api/staffing-requests:
+    get:
+      tags: [Staffing]
+      summary: List staffing requests (ADMIN, PMO)
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/StaffingRequestStatus' }
+        - name: projectId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: fillState
+          in: query
+          schema: { $ref: '#/components/schemas/StaffingFillState' }
+        - name: search
+          in: query
+          description: Case-insensitive match on requested role, project name or project code
+          schema: { type: string }
+        - name: startFrom
+          in: query
+          description: Inclusive lower bound on request start date
+          schema: { type: string, format: date }
+        - name: startTo
+          in: query
+          description: Inclusive upper bound on request start date
+          schema: { type: string, format: date }
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/SizeParam'
+        - name: sort
+          in: query
+          description: "`field,asc|desc` where field is startDate, createdAt (default, desc), requestedRole or status"
+          schema: { type: string }
+      responses:
+        '200':
+          description: Page of staffing requests
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  content:
+                    type: array
+                    items: { $ref: '#/components/schemas/StaffingRequest' }
+                  page: { $ref: '#/components/schemas/PageMeta' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Staffing]
+      summary: Create a staffing request (status OPEN)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StaffingRequestInput' }
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffingRequest' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/staffing-requests/summary:
+    get:
+      tags: [Staffing]
+      summary: Dashboard counters
+      description: |
+        `openHeadcountGap` = sum(numberOfResources - accepted) over OPEN and IN_PROGRESS requests.
+        `partiallyFilledCount` counts OPEN/IN_PROGRESS requests with 0 < accepted < numberOfResources.
+        `startingSoonUnstaffedCount` counts OPEN/IN_PROGRESS requests with no accepted candidate whose start date
+        is on or before today + 30 days (requests that should already have started are included).
+      responses:
+        '200':
+          description: Summary
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffingRequestSummary' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /api/staffing-requests/{id}:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    get:
+      tags: [Staffing]
+      summary: Staffing request detail
+      responses:
+        '200':
+          description: Detail
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffingRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Staffing]
+      summary: Update a staffing request (only while OPEN)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StaffingRequestInput' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffingRequest' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Request is not OPEN, or project change after shortlisting, or lock timeout }
+
+  /api/staffing-requests/{id}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    post:
+      tags: [Staffing]
+      summary: Cancel an OPEN or IN_PROGRESS request (allocations already created are untouched)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StaffingCancelInput' }
+      responses:
+        '200':
+          description: Cancelled
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffingRequest' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Request is already FILLED or CANCELLED }
+
+  /api/staffing-requests/{id}/matches:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    get:
+      tags: [Staffing]
+      summary: Ranked candidate matches (computed on demand, never persisted)
+      description: |
+        Only ACTIVE employees. Only VALIDATED skill levels of ACTIVE catalog skills count. Ordered by
+        matchPercentage desc, availabilityPct desc, last name, first name, employee id. Candidates are never
+        excluded for lack of availability — `fitsRequestedAllocation` is a warning flag.
+      parameters:
+        - name: minMatchPct
+          in: query
+          schema: { type: number }
+        - name: onlyFitsAllocation
+          in: query
+          schema: { type: boolean, default: false }
+        - name: search
+          in: query
+          description: Case-insensitive match on employee name or employee number
+          schema: { type: string }
+        - $ref: '#/components/parameters/PageParam'
+        - $ref: '#/components/parameters/SizeParam'
+      responses:
+        '200':
+          description: Page of matches
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  content:
+                    type: array
+                    items: { $ref: '#/components/schemas/CandidateMatch' }
+                  page: { $ref: '#/components/schemas/PageMeta' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /api/staffing-requests/{id}/candidates:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    get:
+      tags: [Staffing]
+      summary: Shortlisted candidates with their stored match snapshot
+      responses:
+        '200':
+          description: Candidates
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/StaffingCandidate' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Staffing]
+      summary: Shortlist an employee (first shortlist moves an OPEN request to IN_PROGRESS)
+      description: |
+        The match is recomputed server-side. A candidate that is not recommended (match below 80 percent or a
+        mandatory skill missing/below level) requires a non-blank `exceptionNote` of at least 10 characters.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StaffingAddCandidateInput' }
+      responses:
+        '201':
+          description: Shortlisted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffingCandidate' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Duplicate candidate or request is FILLED/CANCELLED }
+
+  /api/staffing-requests/{id}/candidates/{candidateId}/outcome:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+      - name: candidateId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    put:
+      tags: [Staffing]
+      summary: Set a candidate outcome (PENDING, NEEDS_FOLLOW_UP or REJECTED)
+      description: |
+        Transitions: PENDING to NEEDS_FOLLOW_UP or REJECTED; NEEDS_FOLLOW_UP to PENDING or REJECTED;
+        REJECTED to PENDING. ACCEPTED is rejected here (400) and only reachable through the accept endpoint.
+        REJECTED requires a note.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StaffingOutcomeInput' }
+      responses:
+        '200':
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffingCandidate' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Unknown request, or candidate does not belong to this request }
+        '409': { description: Illegal transition or request is FILLED/CANCELLED }
+
+  /api/staffing-requests/{id}/candidates/{candidateId}/accept:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+      - name: candidateId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Staffing]
+      summary: Accept a candidate and create the allocation atomically
+      description: |
+        One transaction: locks the request and employee rows, creates the allocation through the Module 02
+        allocation rules (conflict detection, override with reason, history, audit), links it to the candidate,
+        and moves the request to FILLED when the last slot is accepted. An allocation conflict returns 400 with
+        `fieldErrors` (violatingDate, totalAllocationPct, capacityPct) and changes nothing. Omitted body fields
+        default from the request; the allocation comment always carries `Staffing request <id>`.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/StaffingAcceptInput' }
+      responses:
+        '201':
+          description: Accepted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/StaffingAcceptResponse' }
+        '400': { description: Validation error or allocation conflict (fieldErrors) }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { description: Unknown request, or candidate does not belong to this request }
+        '409': { description: Already accepted, candidate rejected, all slots taken, request not actionable, or lock timeout }
+
+  /api/staffing-requests/{id}/history:
+    parameters:
+      - $ref: '#/components/parameters/IdPath'
+    get:
+      tags: [Staffing]
+      summary: Candidate outcome timeline of a request (newest first)
+      responses:
+        '200':
+          description: History
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/StaffingCandidateHistory' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+# ─────────────────────────────────────────────────────────────────────────────
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    IdPath:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    PageParam:
+      name: page
+      in: query
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+    SizeParam:
+      name: size
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+
+  responses:
+    BadRequest:
+      description: Validation error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    Unauthorized:
+      description: Missing or invalid JWT token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    Forbidden:
+      description: Insufficient role/permissions
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+    Conflict:
+      description: Duplicate resource
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiError'
+
+  schemas:
+
+    # ── Enums ────────────────────────────────────────────────────────────────
+
+    UserRole:
+      type: string
+      enum: [ADMIN, EMPLOYEE, LINE_MANAGER, HR]
+
+    EmploymentStatus:
+      type: string
+      enum: [ACTIVE, INACTIVE, NEW_HIRE, PENDING_VALIDATION]
+
+    SkillStatus:
+      type: string
+      enum: [ACTIVE, INACTIVE, DEPRECATED]
+
+    ValidationStatus:
+      type: string
+      enum: [DRAFT, SUBMITTED, VALIDATED, REJECTED, NEEDS_CLARIFICATION, ARCHIVED]
+
+    ValidationRequestStatus:
+      type: string
+      enum: [SUBMITTED, APPROVED, REJECTED, NEEDS_CLARIFICATION, CANCELLED]
+
+    CertificationStatus:
+      type: string
+      enum: [DRAFT, SUBMITTED, VALIDATED, REJECTED]
+
+    AuditAction:
+      type: string
+      enum: [CREATE, UPDATE, DELETE, SUBMIT, APPROVE, REJECT, REQUEST_CLARIFICATION, IMPORT, EXPORT, LOGIN]
+
+    KnowledgeLevel:
+      type: integer
+      minimum: 1
+      maximum: 5
+      description: |
+        1 = BEGINNER, 2 = INTERMEDIATE, 3 = EXPERIENCED, 4 = ADVANCED, 5 = MASTER
+
+    # ── Auth ─────────────────────────────────────────────────────────────────
+
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          example: admin
+        password:
+          type: string
+          example: password
+
+    LoginResponse:
+      type: object
+      properties:
+        token:
+          type: string
+          description: JWT bearer token (store in memory only)
+        user:
+          $ref: '#/components/schemas/UserInfo'
+
+    UserInfo:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        username:
+          type: string
+        email:
+          type: string
+          format: email
+        role:
+          $ref: '#/components/schemas/UserRole'
+        employeeId:
+          type: string
+          format: uuid
+          nullable: true
+
+    # ── Employee ──────────────────────────────────────────────────────────────
+
+    EmployeeRequest:
+      type: object
+      required: [employeeNumber, firstName, lastName, email]
+      properties:
+        employeeNumber:
+          type: string
+          example: EMP001
+        firstName:
+          type: string
+        lastName:
+          type: string
+        email:
+          type: string
+          format: email
+        jobTitle:
+          type: string
+        jobProfile:
+          type: string
+        organizationUnit:
+          type: string
+        location:
+          type: string
+        managerId:
+          type: string
+          format: uuid
+          nullable: true
+        employmentStatus:
+          $ref: '#/components/schemas/EmploymentStatus'
+
+    EmployeeResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        employeeNumber:
+          type: string
+        firstName:
+          type: string
+        lastName:
+          type: string
+        email:
+          type: string
+          format: email
+        jobTitle:
+          type: string
+        jobProfile:
+          type: string
+        organizationUnit:
+          type: string
+        location:
+          type: string
+        managerId:
+          type: string
+          format: uuid
+          nullable: true
+        managerName:
+          type: string
+          nullable: true
+        employmentStatus:
+          $ref: '#/components/schemas/EmploymentStatus'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    PagedEmployees:
+      allOf:
+        - $ref: '#/components/schemas/PageMeta'
+        - type: object
+          properties:
+            content:
+              type: array
+              items:
+                $ref: '#/components/schemas/EmployeeResponse'
+
+    # ── Skill Category ────────────────────────────────────────────────────────
+
+    SkillCategoryRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+
+    SkillCategoryResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: string
+        active:
+          type: boolean
+        skillCount:
+          type: integer
+        createdAt:
+          type: string
+          format: date-time
+
+    # ── Skill ─────────────────────────────────────────────────────────────────
+
+    SkillRequest:
+      type: object
+      required: [name, categoryId]
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        categoryId:
+          type: string
+          format: uuid
+        tags:
+          type: array
+          items:
+            type: string
+
+    SkillResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: string
+        categoryId:
+          type: string
+          format: uuid
+        categoryName:
+          type: string
+        status:
+          $ref: '#/components/schemas/SkillStatus'
+        tags:
+          type: array
+          items:
+            type: string
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    PagedSkills:
+      allOf:
+        - $ref: '#/components/schemas/PageMeta'
+        - type: object
+          properties:
+            content:
+              type: array
+              items:
+                $ref: '#/components/schemas/SkillResponse'
+
+    # ── Employee Skill ────────────────────────────────────────────────────────
+
+    EmployeeSkillRequest:
+      type: object
+      required: [skillId, selfAssessedLevel]
+      properties:
+        skillId:
+          type: string
+          format: uuid
+        selfAssessedLevel:
+          $ref: '#/components/schemas/KnowledgeLevel'
+        yearsOfExperience:
+          type: number
+          format: float
+          minimum: 0
+          nullable: true
+        lastUsedDate:
+          type: string
+          format: date
+          description: Cannot be a future date
+          nullable: true
+        employeeComment:
+          type: string
+          maxLength: 2000
+          nullable: true
+
+    EmployeeSkillResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        employeeId:
+          type: string
+          format: uuid
+        skillId:
+          type: string
+          format: uuid
+        skillName:
+          type: string
+        categoryName:
+          type: string
+        selfAssessedLevel:
+          $ref: '#/components/schemas/KnowledgeLevel'
+        managerValidatedLevel:
+          $ref: '#/components/schemas/KnowledgeLevel'
+          nullable: true
+        yearsOfExperience:
+          type: number
+          format: float
+          nullable: true
+        lastUsedDate:
+          type: string
+          format: date
+          nullable: true
+        employeeComment:
+          type: string
+          nullable: true
+        managerComment:
+          type: string
+          nullable: true
+        validationStatus:
+          $ref: '#/components/schemas/ValidationStatus'
+        lastUpdatedDate:
+          type: string
+          format: date-time
+        lastValidatedDate:
+          type: string
+          format: date-time
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+
+    # ── Validation Request ────────────────────────────────────────────────────
+
+    ValidationRequestResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        employeeId:
+          type: string
+          format: uuid
+        employeeName:
+          type: string
+        submittedAt:
+          type: string
+          format: date-time
+        reviewedAt:
+          type: string
+          format: date-time
+          nullable: true
+        status:
+          $ref: '#/components/schemas/ValidationRequestStatus'
+        itemCount:
+          type: integer
+
+    ValidationRequestDetailResponse:
+      allOf:
+        - $ref: '#/components/schemas/ValidationRequestResponse'
+        - type: object
+          properties:
+            items:
+              type: array
+              items:
+                $ref: '#/components/schemas/ValidationRequestItemResponse'
+
+    ValidationRequestItemResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        employeeSkillId:
+          type: string
+          format: uuid
+        skillName:
+          type: string
+        categoryName:
+          type: string
+        selfAssessedLevel:
+          $ref: '#/components/schemas/KnowledgeLevel'
+        managerValidatedLevel:
+          $ref: '#/components/schemas/KnowledgeLevel'
+          nullable: true
+        managerComment:
+          type: string
+          nullable: true
+        status:
+          type: string
+          enum: [SUBMITTED, APPROVED, REJECTED, NEEDS_CLARIFICATION]
+        reviewedAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    PagedValidationRequests:
+      allOf:
+        - $ref: '#/components/schemas/PageMeta'
+        - type: object
+          properties:
+            content:
+              type: array
+              items:
+                $ref: '#/components/schemas/ValidationRequestResponse'
+
+    ApproveItemRequest:
+      type: object
+      required: [managerValidatedLevel]
+      properties:
+        managerValidatedLevel:
+          $ref: '#/components/schemas/KnowledgeLevel'
+        managerComment:
+          type: string
+          maxLength: 2000
+          nullable: true
+
+    CommentOnlyRequest:
+      type: object
+      required: [managerComment]
+      properties:
+        managerComment:
+          type: string
+          maxLength: 2000
+          minLength: 1
+
+    # ── Certifications ────────────────────────────────────────────────────────
+
+    CertificationRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        provider:
+          type: string
+        skillIds:
+          type: array
+          items:
+            type: string
+            format: uuid
+
+    CertificationResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        description:
+          type: string
+        provider:
+          type: string
+        active:
+          type: boolean
+        skills:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+                format: uuid
+              name:
+                type: string
+        createdAt:
+          type: string
+          format: date-time
+
+    EmployeeCertificationRequest:
+      type: object
+      required: [certificationId, issueDate]
+      properties:
+        certificationId:
+          type: string
+          format: uuid
+        issueDate:
+          type: string
+          format: date
+        expirationDate:
+          type: string
+          format: date
+          nullable: true
+        notes:
+          type: string
+          nullable: true
+
+    EmployeeCertificationResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        employeeId:
+          type: string
+          format: uuid
+        certificationId:
+          type: string
+          format: uuid
+        certificationName:
+          type: string
+        provider:
+          type: string
+        issueDate:
+          type: string
+          format: date
+        expirationDate:
+          type: string
+          format: date
+          nullable: true
+        validationStatus:
+          $ref: '#/components/schemas/CertificationStatus'
+        isExpired:
+          type: boolean
+          description: True if expirationDate is in the past
+        notes:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+
+    # ── Dashboard ─────────────────────────────────────────────────────────────
+
+    DashboardSummary:
+      type: object
+      properties:
+        totalEmployees:
+          type: integer
+        totalActiveEmployees:
+          type: integer
+        totalSkills:
+          type: integer
+        totalActiveSkills:
+          type: integer
+        totalEmployeeSkills:
+          type: integer
+        validatedSkills:
+          type: integer
+        submittedSkills:
+          type: integer
+        rejectedSkills:
+          type: integer
+        needsClarificationSkills:
+          type: integer
+
+    CategoryCount:
+      type: object
+      properties:
+        category:
+          type: string
+        count:
+          type: integer
+
+    StatusCount:
+      type: object
+      properties:
+        status:
+          $ref: '#/components/schemas/ValidationStatus'
+        count:
+          type: integer
+
+    SkillCount:
+      type: object
+      properties:
+        skillId:
+          type: string
+          format: uuid
+        skillName:
+          type: string
+        count:
+          type: integer
+
+    OrgUnitCount:
+      type: object
+      properties:
+        organizationUnit:
+          type: string
+        validatedSkillCount:
+          type: integer
+
+    # ── Import ────────────────────────────────────────────────────────────────
+
+    ImportJobResponse:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [PENDING, VALIDATED, CONFIRMED, FAILED]
+        fileName:
+          type: string
+        totalRows:
+          type: integer
+        validRows:
+          type: integer
+        errorRows:
+          type: integer
+        warningRows:
+          type: integer
+        errors:
+          type: array
+          items:
+            $ref: '#/components/schemas/ImportRowError'
+        createdAt:
+          type: string
+          format: date-time
+        confirmedAt:
+          type: string
+          format: date-time
+          nullable: true
+
+    ImportRowError:
+      type: object
+      properties:
+        row:
+          type: integer
+          description: 1-based row number in the Excel file
+        severity:
+          type: string
+          enum: [ERROR, WARNING]
+        field:
+          type: string
+          description: Column name that caused the error
+        message:
+          type: string
+
+    PagedImportJobs:
+      allOf:
+        - $ref: '#/components/schemas/PageMeta'
+        - type: object
+          properties:
+            content:
+              type: array
+              items:
+                $ref: '#/components/schemas/ImportJobResponse'
+
+    # ── Audit Log ─────────────────────────────────────────────────────────────
+
+    AuditLogEntry:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        entityName:
+          type: string
+          example: EmployeeSkill
+        entityId:
+          type: string
+          format: uuid
+        action:
+          $ref: '#/components/schemas/AuditAction'
+        changedById:
+          type: string
+          format: uuid
+        changedByEmail:
+          type: string
+          format: email
+        oldValueJson:
+          type: string
+          description: JSON snapshot of the previous state
+          nullable: true
+        newValueJson:
+          type: string
+          description: JSON snapshot of the new state
+          nullable: true
+        comment:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+
+    PagedAuditLogs:
+      allOf:
+        - $ref: '#/components/schemas/PageMeta'
+        - type: object
+          properties:
+            content:
+              type: array
+              items:
+                $ref: '#/components/schemas/AuditLogEntry'
+
+    # ── Common ────────────────────────────────────────────────────────────────
+
+    PageMeta:
+      type: object
+      properties:
+        totalElements:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+        size:
+          type: integer
+        number:
+          type: integer
+          description: Current page (0-based)
+        first:
+          type: boolean
+        last:
+          type: boolean
+
+    ApiError:
+      type: object
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+        status:
+          type: integer
+        error:
+          type: string
+        message:
+          type: string
+        path:
+          type: string
+        fieldErrors:
+          type: array
+          nullable: true
+          items:
+            type: object
+            properties:
+              field:
+                type: string
+              message:
+                type: string
+
+    # ── Module 03 Staffing ───────────────────────────────────────────────────
+
+    StaffingRequestStatus:
+      type: string
+      enum: [OPEN, IN_PROGRESS, FILLED, CANCELLED]
+
+    StaffingFillState:
+      type: string
+      description: Derived from the accepted count, never stored
+      enum: [NOT_STARTED, PARTIAL, COMPLETE]
+
+    StaffingCandidateOutcome:
+      type: string
+      enum: [PENDING, NEEDS_FOLLOW_UP, ACCEPTED, REJECTED]
+
+    StaffingSeniorityMatch:
+      type: string
+      description: Informational only; exact case-insensitive text comparison
+      enum: [EXACT, DIFFERENT, UNKNOWN]
+
+    StaffingRequestSkillInput:
+      type: object
+      required: [skillId, requiredLevel, mandatory]
+      properties:
+        skillId: { type: string, format: uuid }
+        requiredLevel: { type: integer, minimum: 1, maximum: 5 }
+        mandatory:
+          type: boolean
+          description: Weight is server-assigned (2 points mandatory, 1 point preferred)
+
+    StaffingRequestSkill:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        skillId: { type: string, format: uuid }
+        skillName: { type: string }
+        requiredLevel: { type: integer, minimum: 1, maximum: 5 }
+        mandatory: { type: boolean }
+        weight: { type: integer, minimum: 1, maximum: 10 }
+
+    StaffingRequestInput:
+      type: object
+      required: [projectId, requestedRole, numberOfResources, allocationPct, startDate, skills]
+      properties:
+        projectId: { type: string, format: uuid }
+        requestedRole: { type: string, maxLength: 200 }
+        numberOfResources: { type: integer, minimum: 1 }
+        allocationPct: { type: integer, minimum: 1, maximum: 100 }
+        seniorityNeeded: { type: string, maxLength: 100, nullable: true }
+        rangeCode: { type: string, maxLength: 100, nullable: true }
+        startDate: { type: string, format: date }
+        endDate: { type: string, format: date, nullable: true }
+        notes: { type: string, nullable: true }
+        skills:
+          type: array
+          minItems: 1
+          description: No duplicate skills; each skill must exist and be ACTIVE
+          items: { $ref: '#/components/schemas/StaffingRequestSkillInput' }
+
+    StaffingRequest:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        projectId: { type: string, format: uuid }
+        projectName: { type: string }
+        projectCode: { type: string }
+        requestedRole: { type: string }
+        numberOfResources: { type: integer }
+        allocationPct: { type: integer }
+        seniorityNeeded: { type: string, nullable: true }
+        rangeCode: { type: string, nullable: true }
+        startDate: { type: string, format: date }
+        endDate: { type: string, format: date, nullable: true }
+        status: { $ref: '#/components/schemas/StaffingRequestStatus' }
+        notes: { type: string, nullable: true }
+        filledAt: { type: string, format: date-time, nullable: true }
+        cancelReason: { type: string, nullable: true }
+        cancelledAt: { type: string, format: date-time, nullable: true }
+        acceptedCount: { type: integer, format: int64 }
+        remainingCount: { type: integer, format: int64 }
+        fillState: { $ref: '#/components/schemas/StaffingFillState' }
+        candidateCount: { type: integer, format: int64 }
+        skills:
+          type: array
+          items: { $ref: '#/components/schemas/StaffingRequestSkill' }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    StaffingCancelInput:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, maxLength: 2000, description: Non-blank }
+
+    StaffingRequestSummary:
+      type: object
+      properties:
+        openCount: { type: integer, format: int64 }
+        inProgressCount: { type: integer, format: int64 }
+        partiallyFilledCount: { type: integer, format: int64 }
+        filledCount: { type: integer, format: int64 }
+        cancelledCount: { type: integer, format: int64 }
+        openHeadcountGap: { type: integer, format: int64 }
+        startingSoonUnstaffedCount: { type: integer, format: int64 }
+
+    StaffingSkillMatchItem:
+      type: object
+      properties:
+        skillId: { type: string, format: uuid }
+        skillName: { type: string }
+        requiredLevel: { type: integer }
+        mandatory: { type: boolean }
+        validatedLevel:
+          type: integer
+          nullable: true
+          description: Null when the employee has no validated level for the skill
+
+    CandidateMatch:
+      type: object
+      properties:
+        employeeId: { type: string, format: uuid }
+        employeeNumber: { type: string }
+        employeeName: { type: string }
+        jobTitle: { type: string, nullable: true }
+        organizationUnit: { type: string, nullable: true }
+        matchPercentage: { type: number, description: "matchedPoints / totalPoints * 100, 2 decimals HALF_UP" }
+        recommended:
+          type: boolean
+          description: matchPercentage >= 80 and no mandatory skill missing or below level
+        missingMandatory: { type: boolean }
+        matchedSkills:
+          type: array
+          items: { $ref: '#/components/schemas/StaffingSkillMatchItem' }
+        missingSkills:
+          type: array
+          items: { $ref: '#/components/schemas/StaffingSkillMatchItem' }
+        belowLevelSkills:
+          type: array
+          items: { $ref: '#/components/schemas/StaffingSkillMatchItem' }
+        availabilityPct:
+          type: integer
+          description: Minimum over the request date range of capacity minus allocated percentage (may be negative)
+        availabilityAtStartPct: { type: integer }
+        fitsRequestedAllocation: { type: boolean }
+        seniorityMatch: { $ref: '#/components/schemas/StaffingSeniorityMatch' }
+        currentSeniority: { type: string, nullable: true }
+        alreadyShortlisted: { type: boolean }
+
+    StaffingAddCandidateInput:
+      type: object
+      required: [employeeId]
+      properties:
+        employeeId: { type: string, format: uuid }
+        exceptionNote: { type: string, maxLength: 2000, nullable: true }
+
+    StaffingCandidate:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        requestId: { type: string, format: uuid }
+        employeeId: { type: string, format: uuid }
+        employeeNumber: { type: string }
+        employeeName: { type: string }
+        outcome: { $ref: '#/components/schemas/StaffingCandidateOutcome' }
+        matchPercentage: { type: number }
+        recommended: { type: boolean }
+        availabilityPct: { type: integer }
+        matchedSkills:
+          type: array
+          items: { $ref: '#/components/schemas/StaffingSkillMatchItem' }
+        missingSkills:
+          type: array
+          items: { $ref: '#/components/schemas/StaffingSkillMatchItem' }
+        belowLevelSkills:
+          type: array
+          items: { $ref: '#/components/schemas/StaffingSkillMatchItem' }
+        missingMandatory: { type: boolean }
+        exceptionNote: { type: string, nullable: true }
+        outcomeNote: { type: string, nullable: true }
+        outcomeChangedAt: { type: string, format: date-time, nullable: true }
+        allocationId: { type: string, format: uuid, nullable: true }
+        projectId: { type: string, format: uuid }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    StaffingOutcomeInput:
+      type: object
+      required: [outcome]
+      properties:
+        outcome:
+          allOf:
+            - $ref: '#/components/schemas/StaffingCandidateOutcome'
+          description: ACCEPTED is not allowed here
+        note: { type: string, maxLength: 2000, nullable: true }
+
+    StaffingAcceptInput:
+      type: object
+      properties:
+        allocationPct: { type: integer, minimum: 1, maximum: 100, description: Defaults to the request allocationPct }
+        startDate: { type: string, format: date, description: Defaults to the request start date }
+        endDate: { type: string, format: date, nullable: true, description: Defaults to the request end date }
+        roleName: { type: string, maxLength: 200, description: Defaults to the requested role }
+        comment: { type: string, maxLength: 2000 }
+        override:
+          type: boolean
+          default: false
+          description: Override an allocation conflict (ADMIN/PMO, requires reason)
+        reason: { type: string, maxLength: 2000 }
+
+    StaffingAcceptResponse:
+      type: object
+      properties:
+        candidate: { $ref: '#/components/schemas/StaffingCandidate' }
+        request: { $ref: '#/components/schemas/StaffingRequest' }
+        allocationId: { type: string, format: uuid }
+
+    StaffingCandidateHistory:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        candidateId: { type: string, format: uuid }
+        employeeName: { type: string }
+        previousOutcome:
+          allOf:
+            - $ref: '#/components/schemas/StaffingCandidateOutcome'
+          nullable: true
+        newOutcome: { $ref: '#/components/schemas/StaffingCandidateOutcome' }
+        note: { type: string, nullable: true }
+        changedByName: { type: string }
+        changedAt: { type: string, format: date-time }
